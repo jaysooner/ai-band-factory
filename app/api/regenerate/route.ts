@@ -1,4 +1,5 @@
-import { generateText } from "ai";
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "deepseek/deepseek-v4-pro";
 
 type RegenerateType = "name" | "members" | "lyrics" | "story";
 
@@ -40,6 +41,36 @@ Members: {memberNames}
 Respond with ONLY a 3-4 paragraph origin story. Make it funny, weird, and memorable. No JSON, just the story.`,
 };
 
+async function callOpenRouter(prompt: string, maxTokens = 2000): Promise<string> {
+  if (!OPENROUTER_API_KEY) {
+    throw new Error("OPENROUTER_API_KEY environment variable is not set");
+  }
+
+  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://ai-band-factory.vercel.app",
+      "X-Title": "AI Band Factory",
+    },
+    body: JSON.stringify({
+      model: OPENROUTER_MODEL,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.9,
+      max_tokens: maxTokens,
+    }),
+  });
+
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`OpenRouter error ${response.status}: ${err}`);
+  }
+
+  const data = await response.json();
+  return data.choices?.[0]?.message?.content ?? "";
+}
+
 export async function POST(request: Request) {
   try {
     const { type, context } = await request.json();
@@ -52,35 +83,21 @@ export async function POST(request: Request) {
     }
 
     let prompt = REGENERATE_PROMPTS[type as RegenerateType];
-    
-    // Replace placeholders with context
     Object.entries(context).forEach(([key, value]) => {
-      prompt = prompt.replace(new RegExp(`{${key}}`, 'g'), String(value));
+      prompt = prompt.replace(new RegExp(`{${key}}`, "g"), String(value));
     });
 
-    const { text } = await generateText({
-      model: "openai/gpt-4o-mini",
-      prompt,
-      temperature: 0.9,
-      maxTokens: 2000,
-    });
+    const text = await callOpenRouter(prompt);
 
-    // Parse response based on type
     let result;
     if (type === "lyrics" || type === "story") {
       result = { content: text.trim() };
     } else {
       try {
         let cleanedText = text.trim();
-        if (cleanedText.startsWith("```json")) {
-          cleanedText = cleanedText.slice(7);
-        }
-        if (cleanedText.startsWith("```")) {
-          cleanedText = cleanedText.slice(3);
-        }
-        if (cleanedText.endsWith("```")) {
-          cleanedText = cleanedText.slice(0, -3);
-        }
+        if (cleanedText.startsWith("```json")) cleanedText = cleanedText.slice(7);
+        if (cleanedText.startsWith("```")) cleanedText = cleanedText.slice(3);
+        if (cleanedText.endsWith("```")) cleanedText = cleanedText.slice(0, -3);
         result = JSON.parse(cleanedText.trim());
       } catch {
         return Response.json(

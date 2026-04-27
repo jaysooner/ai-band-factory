@@ -1,5 +1,7 @@
-import { generateText } from "ai";
 import { GenerateBandInput, Band, BandMember, Song } from "@/lib/types";
+
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "deepseek/deepseek-v4-pro";
 
 function generateSlug(name: string): string {
   return name
@@ -37,15 +39,9 @@ Respond with ONLY valid JSON in this exact format (no markdown, no code blocks, 
     }
   ],
   "songs": [
-    {
-      "title": "Song Title 1"
-    },
-    {
-      "title": "Song Title 2"
-    },
-    {
-      "title": "Song Title 3"
-    }
+    { "title": "Song Title 1" },
+    { "title": "Song Title 2" },
+    { "title": "Song Title 3" }
   ],
   "mainSongLyrics": "Full lyrics for the first song (verse, chorus, verse, chorus, bridge, final chorus format)",
   "albumArtPrompt": "Detailed prompt for generating album art",
@@ -57,6 +53,36 @@ Make the origin story entertaining and absurd.
 The album art prompt should be detailed and visually striking.
 Song titles should be catchy and fit the band's theme.
 Lyrics should be creative, fit the mood/genre, and have a clear structure.`;
+
+async function callOpenRouter(prompt: string): Promise<string> {
+  if (!OPENROUTER_API_KEY) {
+    throw new Error("OPENROUTER_API_KEY environment variable is not set");
+  }
+
+  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://ai-band-factory.vercel.app",
+      "X-Title": "AI Band Factory",
+    },
+    body: JSON.stringify({
+      model: OPENROUTER_MODEL,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.9,
+      max_tokens: 4000,
+    }),
+  });
+
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`OpenRouter error ${response.status}: ${err}`);
+  }
+
+  const data = await response.json();
+  return data.choices?.[0]?.message?.content ?? "";
+}
 
 export async function POST(request: Request) {
   try {
@@ -72,27 +98,14 @@ export async function POST(request: Request) {
       .replace("{mood}", input.mood)
       .replace("{customPrompt}", customPromptSection);
 
-    const { text } = await generateText({
-      model: "openai/gpt-4o-mini",
-      prompt,
-      temperature: 0.9,
-      maxTokens: 4000,
-    });
+    const text = await callOpenRouter(prompt);
 
-    // Parse the JSON response
     let bandData;
     try {
-      // Clean up the response in case it has markdown code blocks
       let cleanedText = text.trim();
-      if (cleanedText.startsWith("```json")) {
-        cleanedText = cleanedText.slice(7);
-      }
-      if (cleanedText.startsWith("```")) {
-        cleanedText = cleanedText.slice(3);
-      }
-      if (cleanedText.endsWith("```")) {
-        cleanedText = cleanedText.slice(0, -3);
-      }
+      if (cleanedText.startsWith("```json")) cleanedText = cleanedText.slice(7);
+      if (cleanedText.startsWith("```")) cleanedText = cleanedText.slice(3);
+      if (cleanedText.endsWith("```")) cleanedText = cleanedText.slice(0, -3);
       bandData = JSON.parse(cleanedText.trim());
     } catch {
       console.error("Failed to parse AI response:", text);
@@ -102,7 +115,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Transform to our Band type
     const bandId = generateId();
     const members: BandMember[] = bandData.members.map((m: {
       name: string;
