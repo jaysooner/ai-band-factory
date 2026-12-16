@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { GlassCard } from "@/components/glass-card";
 import { NeonText } from "@/components/neon-text";
-import { GenerateBandInput } from "@/lib/types";
+import { LIMITS } from "@/lib/band";
+import type { GenerateBandInput } from "@/lib/types";
 
 const GENRES = [
   "Rock",
@@ -55,14 +56,16 @@ const SURPRISE_THEMES = [
 interface GeneratorFormProps {
   onGenerate: (input: GenerateBandInput) => void;
   isGenerating: boolean;
+  /** Fills the form, e.g. with the last request so that a failed one is easy to retry. */
+  initialInput?: GenerateBandInput | null;
 }
 
-export function GeneratorForm({ onGenerate, isGenerating }: GeneratorFormProps) {
-  const [theme, setTheme] = useState("");
-  const [genre, setGenre] = useState("");
-  const [mood, setMood] = useState("");
-  const [customPrompt, setCustomPrompt] = useState("");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+export function GeneratorForm({ onGenerate, isGenerating, initialInput }: GeneratorFormProps) {
+  const [theme, setTheme] = useState(initialInput?.theme ?? "");
+  const [genre, setGenre] = useState(initialInput?.genre ?? "");
+  const [mood, setMood] = useState(initialInput?.mood ?? "");
+  const [customPrompt, setCustomPrompt] = useState(initialInput?.customPrompt ?? "");
+  const [showAdvanced, setShowAdvanced] = useState(Boolean(initialInput?.customPrompt));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,6 +114,7 @@ export function GeneratorForm({ onGenerate, isGenerating }: GeneratorFormProps) 
             placeholder="e.g., A greasy rock band from a diner dimension who serve music with their burgers..."
             value={theme}
             onChange={(e) => setTheme(e.target.value)}
+            maxLength={LIMITS.theme}
             className="min-h-[100px] bg-input border-border focus:border-neon-pink focus:ring-neon-pink/20 resize-none"
             disabled={isGenerating}
           />
@@ -251,6 +255,7 @@ export function GeneratorForm({ onGenerate, isGenerating }: GeneratorFormProps) 
                   placeholder="Any specific details you want to include..."
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
+                  maxLength={LIMITS.customPrompt}
                   className="bg-input border-border focus:border-neon-cyan"
                   disabled={isGenerating}
                 />
