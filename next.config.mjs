@@ -1,9 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   images: {
+    // Album art and portraits come from short-lived OpenRouter URLs or data: URLs, so they are shown as-is.
     unoptimized: true,
   },
 }

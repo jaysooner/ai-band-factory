@@ -1,79 +1,57 @@
-import { GenerateSongInput } from "@/lib/types";
+import { isRecord, LIMITS, truncate } from "@/lib/band";
+import { ApiError, errorResponse, readJsonObject, requiredString } from "@/lib/http";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { callSuno, sunoLimits, sunoModel } from "@/lib/suno";
 
-const SUNO_API_KEY = process.env.SUNO_API_KEY || "de799b38767a73f2bf470501d9a00589";
-const SUNO_API_BASE = "https://api.sunoapi.org";
+/** Strips markdown that would otherwise be sung or shown as symbols. */
+function cleanLyrics(lyrics: string): string {
+  return lyrics
+    .replace(/\r\n?/g, "\n")
+    .replace(/^#+\s*/gm, "")
+    .replace(/\*+|__/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Cuts lyrics to the model's limit at a line break, so no line is cut in half. */
+function fitLyrics(lyrics: string, max: number): string {
+  if (lyrics.length <= max) return lyrics;
+  const cut = truncate(lyrics, max);
+  const lastBreak = cut.lastIndexOf("\n");
+  return (lastBreak > max / 2 ? cut.slice(0, lastBreak) : cut).trimEnd();
+}
 
 export async function POST(request: Request) {
   try {
-    const input: GenerateSongInput = await request.json();
+    enforceRateLimit(request, "music");
+    const body = await readJsonObject(request);
 
-    // Build style string from genre and mood
-    const styleDescription = `${input.genre}, ${input.mood}`;
-    
-    // Build prompt from lyrics (clean up any markdown formatting)
-    const cleanLyrics = input.lyrics
-      .replace(/\*\*/g, '')
-      .replace(/\*/g, '')
-      .trim();
+    const title = requiredString(body, "title", LIMITS.songTitle);
+    const lyrics = cleanLyrics(requiredString(body, "lyrics", LIMITS.lyrics));
+    const genre = requiredString(body, "genre", LIMITS.genre);
+    const mood = requiredString(body, "mood", LIMITS.mood);
+    if (!lyrics) throw new ApiError(400, "invalid_request", '"lyrics" is required.');
 
-    // Call Suno API to generate music
-    const generateResponse = await fetch(`${SUNO_API_BASE}/api/v1/generate`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${SUNO_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        prompt: cleanLyrics,
-        style: styleDescription,
-        title: input.title,
-        customMode: true,
-        instrumental: false,
-        model: "V4",
-        negativeTags: "low quality, amateur, off-key",
-      }),
+    const model = sunoModel();
+    const limits = sunoLimits(model);
+    const data = await callSuno("/api/v1/generate", {
+      customMode: true,
+      instrumental: false,
+      model,
+      // In custom mode the prompt is sung word for word as the lyrics.
+      prompt: fitLyrics(lyrics, limits.lyrics),
+      style: truncate(`${genre}, ${mood}`, limits.style),
+      title: truncate(title, limits.title),
+      negativeTags: "low quality, amateur, off-key",
     });
 
-    if (!generateResponse.ok) {
-      const errorText = await generateResponse.text();
-      console.error("Suno API error:", errorText);
-      return Response.json(
-        { error: "Failed to start music generation", details: errorText },
-        { status: generateResponse.status }
-      );
+    const taskId = isRecord(data) ? data.taskId : undefined;
+    if (typeof taskId !== "string" || !taskId) {
+      console.error("Suno did not return a taskId:", data);
+      throw new ApiError(502, "upstream_error", "The music service didn't start the song. Please try again.");
     }
-
-    const generateData = await generateResponse.json();
-    
-    if (generateData.code !== 200) {
-      return Response.json(
-        { error: generateData.msg || "Failed to generate music" },
-        { status: 400 }
-      );
-    }
-
-    const taskId = generateData.data?.taskId;
-
-    if (!taskId) {
-      return Response.json(
-        { error: "No task ID returned from Suno API" },
-        { status: 500 }
-      );
-    }
-
-    // Return the task ID for polling
-    return Response.json({
-      success: true,
-      taskId,
-      status: "PENDING",
-      message: "Music generation started. Poll /api/music-status for updates.",
-    });
-
+    return Response.json({ taskId });
   } catch (error) {
-    console.error("Error generating music:", error);
-    return Response.json(
-      { error: "Failed to generate music", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    return errorResponse(error, "Starting music generation failed");
   }
 }

@@ -1,20 +1,21 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Music, Users, FileText, Sparkles } from "lucide-react";
+import { FileText, Music, Sparkles, Users } from "lucide-react";
 import { GlassCard } from "@/components/glass-card";
 import { NeonText } from "@/components/neon-text";
 
-const loadingSteps = [
-  { icon: Sparkles, text: "Channeling creative energy...", color: "pink" as const },
-  { icon: Users, text: "Assembling band members...", color: "purple" as const },
-  { icon: Music, text: "Writing the hits...", color: "gold" as const },
-  { icon: FileText, text: "Crafting the legend...", color: "cyan" as const },
+// Whole class names, so that Tailwind finds them when it scans the source.
+const LOADING_STEPS = [
+  { icon: Sparkles, text: "Channeling creative energy...", box: "bg-neon-pink/20", tint: "text-neon-pink" },
+  { icon: Users, text: "Assembling band members...", box: "bg-neon-purple/20", tint: "text-neon-purple" },
+  { icon: Music, text: "Writing the hits...", box: "bg-neon-gold/20", tint: "text-neon-gold" },
+  { icon: FileText, text: "Crafting the legend...", box: "bg-neon-cyan/20", tint: "text-neon-cyan" },
 ];
 
 export function LoadingState() {
   return (
-    <GlassCard className="w-full max-w-md mx-auto p-8 text-center" glowColor="purple">
+    <GlassCard className="w-full max-w-md mx-auto p-8 text-center" glowColor="purple" role="status">
       <motion.div
         animate={{ rotate: 360 }}
         transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
@@ -30,20 +31,16 @@ export function LoadingState() {
       </NeonText>
 
       <div className="space-y-4">
-        {loadingSteps.map((step, index) => (
+        {LOADING_STEPS.map((step, index) => (
           <motion.div
-            key={index}
+            key={step.text}
             initial={{ opacity: 0.3 }}
             animate={{ opacity: [0.3, 1, 0.3] }}
-            transition={{
-              duration: 2,
-              repeat: Infinity,
-              delay: index * 0.5,
-            }}
+            transition={{ duration: 2, repeat: Infinity, delay: index * 0.5 }}
             className="flex items-center gap-3 text-left"
           >
-            <div className={`p-2 rounded-lg bg-neon-${step.color}/20`}>
-              <step.icon className={`h-4 w-4 text-neon-${step.color}`} />
+            <div className={`p-2 rounded-lg ${step.box}`}>
+              <step.icon className={`h-4 w-4 ${step.tint}`} />
             </div>
             <span className="text-foreground/70 text-sm">{step.text}</span>
           </motion.div>
@@ -55,7 +52,7 @@ export function LoadingState() {
         transition={{ duration: 1.5, repeat: Infinity }}
         className="mt-6 text-xs text-muted-foreground"
       >
-        This usually takes 10-20 seconds...
+        This can take a minute or two...
       </motion.p>
     </GlassCard>
   );

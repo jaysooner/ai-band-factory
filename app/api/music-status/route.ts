@@ -1,102 +1,86 @@
-import { NextRequest } from "next/server";
+import { isRecord, safeHttpsUrl } from "@/lib/band";
+import { ApiError, errorResponse } from "@/lib/http";
+import { enforceRateLimit } from "@/lib/rate-limit";
+import { callSuno } from "@/lib/suno";
+import type { MusicStatus } from "@/lib/types";
 
-const SUNO_API_KEY = process.env.SUNO_API_KEY || "de799b38767a73f2bf470501d9a00589";
-const SUNO_API_BASE = "https://api.sunoapi.org";
+const TASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-export async function GET(request: NextRequest) {
-  try {
-    const taskId = request.nextUrl.searchParams.get("taskId");
+interface Track {
+  audioUrl?: string;
+  streamUrl?: string;
+  duration?: number;
+}
 
-    if (!taskId) {
-      return Response.json(
-        { error: "taskId is required" },
-        { status: 400 }
+/** Track fields are snake_case in the current API and camelCase in older responses; accept both. */
+function tracksOf(data: Record<string, unknown>): Track[] {
+  const response = isRecord(data.response) ? data.response : {};
+  const list = Array.isArray(response.sunoData) ? response.sunoData : [];
+  return list.filter(isRecord).map((track) => ({
+    audioUrl: safeHttpsUrl(track.audio_url ?? track.audioUrl),
+    streamUrl: safeHttpsUrl(track.stream_audio_url ?? track.streamAudioUrl),
+    duration:
+      typeof track.duration === "number" && Number.isFinite(track.duration) && track.duration > 0
+        ? track.duration
+        : undefined,
+  }));
+}
+
+function playable(tracks: Track[], allowStream: boolean): MusicStatus | null {
+  for (const track of tracks) {
+    const audioUrl = track.audioUrl ?? (allowStream ? track.streamUrl : undefined);
+    if (audioUrl) {
+      return { status: "SUCCESS", audioUrl, ...(track.duration ? { duration: track.duration } : {}) };
+    }
+  }
+  return null;
+}
+
+function toMusicStatus(data: unknown): MusicStatus {
+  const record = isRecord(data) ? data : {};
+  const tracks = tracksOf(record);
+  const errorDetail = typeof record.errorMessage === "string" ? record.errorMessage.trim().slice(0, 200) : "";
+
+  switch (record.status) {
+    case "SUCCESS":
+      return (
+        playable(tracks, false) ??
+        playable(tracks, true) ?? { status: "FAILED", error: "The music service finished but sent no audio. Please try again." }
       );
-    }
-
-    // Poll Suno API for generation status
-    const statusResponse = await fetch(
-      `${SUNO_API_BASE}/api/v1/generate/record-info?taskId=${taskId}`,
-      {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${SUNO_API_KEY}`,
-        },
-      }
-    );
-
-    if (!statusResponse.ok) {
-      const errorText = await statusResponse.text();
-      console.error("Suno status API error:", errorText);
-      return Response.json(
-        { error: "Failed to check generation status", details: errorText },
-        { status: statusResponse.status }
-      );
-    }
-
-    const statusData = await statusResponse.json();
-
-    if (statusData.code !== 200) {
-      return Response.json(
-        { error: statusData.msg || "Failed to get status" },
-        { status: 400 }
-      );
-    }
-
-    const data = statusData.data;
-    const status = data?.status;
-
-    // Check if generation is complete
-    if (status === "SUCCESS" && data?.response?.sunoData?.length > 0) {
-      const track = data.response.sunoData[0];
-      
-      return Response.json({
-        success: true,
-        status: "SUCCESS",
-        audioUrl: track.audioUrl || track.streamAudioUrl,
-        streamUrl: track.streamAudioUrl,
-        imageUrl: track.imageUrl,
-        title: track.title,
-        duration: track.duration,
-        audioId: track.id,
-        taskId: taskId,
-      });
-    }
-
-    // Still pending or failed
-    if (status === "PENDING" || status === "PROCESSING") {
-      return Response.json({
-        success: true,
-        status: "PENDING",
-        message: "Music is still being generated...",
-        taskId: taskId,
-      });
-    }
-
-    // Handle failure states
-    if (status?.includes("FAILED")) {
-      return Response.json({
-        success: false,
+    case "FIRST_SUCCESS":
+      // The first track is finished before the second one; play it as soon as its file exists.
+      return playable(tracks, false) ?? { status: "PENDING", stage: "first-track" };
+    case "TEXT_SUCCESS":
+      return { status: "PENDING", stage: "lyrics" };
+    case "SENSITIVE_WORD_ERROR":
+      return {
         status: "FAILED",
-        error: data?.errorMessage || "Music generation failed",
-        taskId: taskId,
-      });
+        error: "The music service's content filter rejected these lyrics. Rewrite the lyrics and try again.",
+      };
+    case "CREATE_TASK_FAILED":
+    case "GENERATE_AUDIO_FAILED":
+    case "CALLBACK_EXCEPTION":
+      return (
+        playable(tracks, false) ?? {
+          status: "FAILED",
+          error: errorDetail ? `Music generation failed: ${errorDetail}` : "Music generation failed. Please try again.",
+        }
+      );
+    default:
+      return { status: "PENDING", stage: "queued" };
+  }
+}
+
+export async function GET(request: Request) {
+  try {
+    enforceRateLimit(request, "musicStatus");
+    const taskId = new URL(request.url).searchParams.get("taskId") ?? "";
+    if (!TASK_ID_PATTERN.test(taskId)) {
+      throw new ApiError(400, "invalid_request", "A valid taskId is required.");
     }
-
-    // Unknown status - return as pending
-    return Response.json({
-      success: true,
-      status: status || "PENDING",
-      message: "Checking generation status...",
-      taskId: taskId,
-      raw: data,
-    });
-
+    const data = await callSuno(`/api/v1/generate/record-info?taskId=${encodeURIComponent(taskId)}`);
+    return Response.json(toMusicStatus(data));
   } catch (error) {
-    console.error("Error checking music status:", error);
-    return Response.json(
-      { error: "Failed to check status", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    return errorResponse(error, "Checking music status failed");
   }
 }
